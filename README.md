@@ -29,7 +29,7 @@ python app.py        # 打开 http://127.0.0.1:8765
 要求：Python 3.9+（无需 pip install 任何东西）。
 
 ```bash
-git clone <your-repo-url> stuckpoint && cd stuckpoint
+git clone https://github.com/iamppt/stuckpoint.git stuckpoint && cd stuckpoint
 python app.py
 ```
 
