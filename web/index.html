@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>StuckPoint · 卡点 — 本地 Python 编程陪练</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">卡点</span>
+      <span class="brand-sub">StuckPoint · 以运行结果为唯一裁判</span>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-view="practice">练习</button>
+      <button class="tab" data-view="cards">卡点档案</button>
+      <button class="tab" data-view="settings">设置</button>
+    </nav>
+    <div class="top-stats" id="topStats"></div>
+  </header>
+
+  <main>
+    <!-- ============ 练习 ============ -->
+    <section class="view active" id="view-practice">
+      <aside class="sidebar">
+        <h2 class="side-title">概念地图</h2>
+        <ul class="concept-list" id="conceptList"></ul>
+        <div class="side-note">
+          <p>规则很简单：</p>
+          <p>① 先猜后写，答错才讲解；</p>
+          <p>② 只有真实运行通过才算过；</p>
+          <p>③ 卡过的概念会按 1 / 3 / 7 / 21 天回来考你；</p>
+          <p>④ 同概念 3 道不同变式题全过且卡点清零 = 掌握。</p>
+        </div>
+      </aside>
+
+      <div class="practice-main">
+        <div class="empty-state" id="emptyState" hidden>
+          题库为空或服务未就绪，刷新重试。
+        </div>
+
+        <article class="question-card" id="questionCard" hidden>
+          <div class="q-head">
+            <span class="q-kind" id="qKind"></span>
+            <span class="q-concept" id="qConcept"></span>
+            <span class="q-reason" id="qReason"></span>
+          </div>
+          <h1 class="q-title" id="qTitle"></h1>
+          <div class="q-prompt md" id="qPrompt"></div>
+
+          <div class="q-tests">
+            <div class="q-tests-title" id="qTestsTitle">公开用例</div>
+            <ul class="test-list" id="qTests"></ul>
+          </div>
+
+          <div class="editor-wrap">
+            <div class="editor-head">
+              <span>你的代码（Python）</span>
+              <span class="editor-hint">Ctrl + Enter 运行</span>
+            </div>
+            <div class="editor-body">
+              <pre class="gutter" id="gutter" aria-hidden="true"></pre>
+              <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button class="btn primary" id="btnRun">运行判题</button>
+            <button class="btn" id="btnHint">要提示（第 1 级）</button>
+            <button class="btn ghost" id="btnNext">换一题</button>
+            <button class="btn ghost" id="btnReset">还原模板</button>
+          </div>
+
+          <div class="hints" id="hints"></div>
+          <div class="result" id="result" hidden></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============ 卡点档案 ============ -->
+    <section class="view" id="view-cards">
+      <div class="cards-wrap">
+        <div class="panel">
+          <h2>卡点热力图 <span class="muted">概念 × 错误类型</span></h2>
+          <p class="muted small">红色 = 还没消除的卡点，绿色 = 已消退的卡点。每一格是一张卡：失败后 1 天回考，连续答对按 3 / 7 / 21 天延长，走完即消除。</p>
+          <div class="heatmap" id="heatmap"></div>
+        </div>
+        <div class="panel">
+          <h2>到期复习队列</h2>
+          <div id="dueList" class="list"></div>
+        </div>
+        <div class="panel">
+          <h2>最近尝试</h2>
+          <div id="attemptsList" class="list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 设置 ============ -->
+    <section class="view" id="view-settings">
+      <div class="cards-wrap settings-wrap">
+        <div class="panel">
+          <h2>LLM 配置 <span class="muted">可选 · 用于生成变式题</span></h2>
+          <p class="muted small">不配置也能用：内置 5 个概念 × 3 道变式题开箱即用。配置后可以按概念生成新题，生成的题会先跑参考答案自检，通过才入库。</p>
+          <p class="muted small">API Key 只保存在本地 SQLite（data/stuckpoint.db），不会上传任何地方。</p>
+          <label class="field">
+            <span>接口地址（OpenAI 兼容）</span>
+            <input id="llmBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+          </label>
+          <label class="field">
+            <span>模型</span>
+            <input id="llmModel" type="text" placeholder="gpt-4o-mini" />
+          </label>
+          <label class="field">
+            <span>API Key <em id="keyState"></em></span>
+            <input id="llmApiKey" type="password" placeholder="sk-..." autocomplete="off" />
+          </label>
+          <div class="actions">
+            <button class="btn primary" id="btnSaveSettings">保存设置</button>
+            <button class="btn ghost" id="btnClearKey">清除已保存的 Key</button>
+          </div>
+          <div class="settings-msg" id="settingsMsg"></div>
+        </div>
+
+        <div class="panel">
+          <h2>生成变式题</h2>
+          <p class="muted small">选一个概念和题型，让模型出一道新题。题目会经过「参考答案必须通过全部用例、初始模板不能通过」的执行自检才入库。</p>
+          <label class="field">
+            <span>概念</span>
+            <select id="genConcept"></select>
+          </label>
+          <label class="field">
+            <span>题型</span>
+            <select id="genKind">
+              <option value="implement">implement · 实现函数</option>
+              <option value="debug">debug · 找 bug</option>
+              <option value="predict">predict · 预测输出</option>
+            </select>
+          </label>
+          <div class="actions">
+            <button class="btn primary" id="btnGenerate">生成并自检</button>
+          </div>
+          <div class="settings-msg" id="genMsg"></div>
+        </div>
+
+        <div class="panel">
+          <h2>关于</h2>
+          <p class="muted small">StuckPoint 0.1.0 · 本地优先 · 数据都在你自己的机器上。</p>
+          <p class="muted small">执行学习者的 Python 代码使用的是子进程 + 超时 + 资源限制，<b>仅适用于本地学习场景，不是生产级安全沙箱</b>，请不要用它运行来路不明的代码。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
