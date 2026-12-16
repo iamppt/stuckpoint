@@ -34,6 +34,26 @@ CONCEPTS = [
         "summary": "range、终止条件、双重循环与双指针。",
         "stage": 3,
     },
+    {
+        "key": "js-array",
+        "name": "JavaScript · 数组与对象",
+        "summary": "filter / map / reduce 与对象计数，把 Python 习惯迁移到 JS。",
+        "stage": 4,
+    },
+    {
+        "key": "proj-score",
+        "name": "项目 · 命令行成绩单",
+        "summary": "三个里程碑：平均分 → 排名 → 按格式输出成绩单。",
+        "stage": 5,
+        "is_project": 1,
+    },
+    {
+        "key": "proj-stock",
+        "name": "项目 · 迷你库存账本",
+        "summary": "三个里程碑：入库（不改原数据）→ 库存总价 → 低库存预警。",
+        "stage": 5,
+        "is_project": 1,
+    },
 ]
 
 QUESTIONS = [
@@ -601,6 +621,381 @@ QUESTIONS = [
             "    return k\n"
         ),
     },
+    # ------------------------------------------------------------ javascript
+    {
+        "id": "js-1",
+        "concept_key": "js-array",
+        "kind": "predict",
+        "title": "预测：filter 接 map 得到什么",
+        "prompt": (
+            "预测下面代码在浏览器控制台打印的结果，把值写进 `prediction`（用 JSON 写法，如 `[20, 40]`）。\n\n"
+            "```js\n"
+            "const nums = [1, 2, 3, 4];\n"
+            "const out = nums.filter((n) => n % 2 === 0).map((n) => n * 10);\n"
+            "console.log(out);\n"
+            "```"
+        ),
+        "starter_code": "let prediction = null; // 把答案填在这里（一个数组）\n",
+        "lang": "javascript",
+        "tests": [
+            {"name": "预测输出", "call": "prediction", "expect": [20, 40]},
+            {"name": "预测值是数组", "call": "Array.isArray(prediction)", "expect": True, "hidden": True},
+        ],
+        "hints": [
+            "先看 filter：它留下满足条件的元素，原数组不会被修改。",
+            "filter 之后剩下偶数 2 和 4；接着 map 把每个元素乘以 10。",
+            "JS 的 % 和 Python 一样：n % 2 === 0 就是偶数。",
+            "所以结果是 [20, 40]。",
+        ],
+        "answer_code": "let prediction = [20, 40];\n",
+    },
+    {
+        "id": "js-2",
+        "concept_key": "js-array",
+        "kind": "implement",
+        "title": "实现：正数求和",
+        "prompt": "实现 `sumPositive(arr)`：返回数组里所有**大于 0** 的数之和；没有正数时返回 0。",
+        "starter_code": (
+            "function sumPositive(arr) {\n"
+            "  // 返回 arr 中所有正数之和\n"
+            "}\n"
+        ),
+        "lang": "javascript",
+        "tests": [
+            {"name": "有正有负", "call": "sumPositive([1, -2, 3])", "expect": 4},
+            {"name": "空数组", "call": "sumPositive([])", "expect": 0},
+            {"name": "全是负数", "call": "sumPositive([-1, -2])", "expect": 0, "hidden": True},
+            {"name": "小数", "call": "sumPositive([1.5, 2])", "expect": 3.5, "hidden": True},
+        ],
+        "hints": [
+            "先用过滤把正数挑出来，再把它们加起来。",
+            "`arr.filter((n) => n > 0)` 得到正数数组。",
+            "求和用 reduce，并且要带初始值 0：`reduce((s, n) => s + n, 0)`。",
+            "`return arr.filter((n) => n > 0).reduce((s, n) => s + n, 0);`",
+        ],
+        "answer_code": (
+            "function sumPositive(arr) {\n"
+            "  return arr.filter((n) => n > 0).reduce((s, n) => s + n, 0);\n"
+            "}\n"
+        ),
+    },
+    {
+        "id": "js-3",
+        "concept_key": "js-array",
+        "kind": "implement",
+        "title": "实现：按规则计数成对象",
+        "prompt": (
+            "实现 `countBy(arr, keyFn)`：对数组里每个元素调用 `keyFn` 得到一个键，"
+            "返回一个对象，记录每个键出现了多少次。例如 `countBy(['a','a','b'], s => s)` 返回 `{a: 2, b: 1}`。"
+        ),
+        "starter_code": (
+            "function countBy(arr, keyFn) {\n"
+            "  // 返回 { 键: 出现次数 }\n"
+            "}\n"
+        ),
+        "lang": "javascript",
+        "tests": [
+            {"name": "奇偶计数", "call": "countBy([1, 2, 3, 4], (n) => (n % 2 === 0 ? 'even' : 'odd'))", "expect": {"odd": 2, "even": 2}},
+            {"name": "单元素", "call": "countBy(['a'], (s) => s)", "expect": {"a": 1}},
+            {"name": "空数组返回空对象", "call": "countBy([], (x) => x)", "expect": {}, "hidden": True},
+            {"name": "数字键会变成字符串", "call": "countBy(['a', 'bb', 'c'], (s) => s.length)", "expect": {"1": 2, "2": 1}, "hidden": True},
+        ],
+        "hints": [
+            "遍历数组，每次把结果累加进一个对象里。",
+            "用 reduce，初始值给 `{}`。",
+            "JS 里对象的键如果不存在是 undefined，可以写 `acc[k] = (acc[k] || 0) + 1`。",
+            "`return arr.reduce((acc, item) => { const k = keyFn(item); acc[k] = (acc[k] || 0) + 1; return acc; }, {});`",
+        ],
+        "answer_code": (
+            "function countBy(arr, keyFn) {\n"
+            "  return arr.reduce((acc, item) => {\n"
+            "    const k = keyFn(item);\n"
+            "    acc[k] = (acc[k] || 0) + 1;\n"
+            "    return acc;\n"
+            "  }, {});\n"
+            "}\n"
+        ),
+    },
+    # ------------------------------------------------------------ proj-score
+    {
+        "id": "proj-score-1",
+        "concept_key": "proj-score",
+        "kind": "implement",
+        "title": "里程碑 1 · 平均分",
+        "prompt": (
+            "项目「命令行成绩单」第一步：实现 `average(scores)`，返回分数列表的平均值；"
+            "空列表返回 `0.0`。"
+        ),
+        "starter_code": (
+            "def average(scores):\n"
+            '    """返回平均分；空列表返回 0.0。"""\n'
+            "    pass\n"
+        ),
+        "tests": [
+            {"name": "三门课", "call": "average([90, 80, 70])", "expect": 80.0},
+            {"name": "空列表", "call": "average([])", "expect": 0.0},
+            {"name": "单个分数", "call": "average([100])", "expect": 100.0},
+            {"name": "小数结果", "call": "average([1, 2])", "expect": 1.5, "hidden": True},
+            {"name": "全零", "call": "average([0, 0])", "expect": 0.0, "hidden": True},
+        ],
+        "hints": [
+            "空列表不能直接除以 len，否则会 ZeroDivisionError。",
+            "先判断 `if not scores:` 返回 0.0。",
+            "平均值 = 总和 / 个数：`sum(scores) / len(scores)`。",
+            "`return sum(scores) / len(scores) if scores else 0.0`",
+        ],
+        "answer_code": (
+            "def average(scores):\n"
+            "    return sum(scores) / len(scores) if scores else 0.0\n"
+        ),
+    },
+    {
+        "id": "proj-score-2",
+        "concept_key": "proj-score",
+        "kind": "implement",
+        "title": "里程碑 2 · 排名",
+        "prompt": (
+            "第二步：实现 `rank(records)`。`records` 是 `[(姓名, 分数), ...]`，返回按分数从高到低排列的姓名列表；"
+            "分数相同时按姓名升序（字母序）。"
+        ),
+        "starter_code": (
+            "def average(scores):\n"
+            "    return sum(scores) / len(scores) if scores else 0.0\n"
+            "\n"
+            "\n"
+            "def rank(records):\n"
+            '    """返回按分数从高到低的姓名列表；同分按姓名升序。"""\n'
+            "    pass\n"
+        ),
+        "tests": [
+            {"name": "按分数排序", "call": "rank([('张三', 90), ('李四', 85)])", "expect": ["张三", "李四"]},
+            {"name": "同分按姓名", "call": "rank([('b', 80), ('a', 80)])", "expect": ["a", "b"]},
+            {"name": "三人混合", "call": "rank([('c', 70), ('a', 90), ('b', 90)])", "expect": ["a", "b", "c"]},
+            {"name": "空列表", "call": "rank([])", "expect": [], "hidden": True},
+            {"name": "含零分和负分", "call": "rank([('x', 0), ('y', -1)])", "expect": ["x", "y"], "hidden": True},
+        ],
+        "hints": [
+            "排序要用 sorted，key 不能只给分数，因为同分还要看姓名。",
+            "分数的降序可以用 `-r[1]` 实现，姓名的升序直接 `r[0]`。",
+            "key 返回一个元组：`key=lambda r: (-r[1], r[0])`。",
+            "`return [name for name, score in sorted(records, key=lambda r: (-r[1], r[0]))]`",
+        ],
+        "answer_code": (
+            "def average(scores):\n"
+            "    return sum(scores) / len(scores) if scores else 0.0\n"
+            "\n"
+            "\n"
+            "def rank(records):\n"
+            "    return [name for name, score in sorted(records, key=lambda r: (-r[1], r[0]))]\n"
+        ),
+    },
+    {
+        "id": "proj-score-3",
+        "concept_key": "proj-score",
+        "kind": "implement",
+        "title": "里程碑 3 · 验收：输出成绩单",
+        "prompt": (
+            "最后一步（验收）：实现 `report(records)`，返回多行文本：\n\n"
+            "- 第一行：`共{n}人 平均{平均分:.1f}`\n"
+            "- 之后每行：`{名次}. {姓名} {分数}`，名次从 1 开始，顺序与 `rank` 一致\n"
+            "- 空列表只返回第一行：`共0人 平均0.0`\n\n"
+            "`average` 和 `rank` 已经写好，直接调用即可。"
+        ),
+        "starter_code": (
+            "def average(scores):\n"
+            "    return sum(scores) / len(scores) if scores else 0.0\n"
+            "\n"
+            "\n"
+            "def rank(records):\n"
+            "    return [name for name, score in sorted(records, key=lambda r: (-r[1], r[0]))]\n"
+            "\n"
+            "\n"
+            "def report(records):\n"
+            '    """返回多行成绩单文本。"""\n'
+            "    pass\n"
+        ),
+        "tests": [
+            {
+                "name": "三人成绩单",
+                "call": "report([('张三', 90), ('李四', 85), ('王五', 80)])",
+                "expect": "共3人 平均85.0\n1. 张三 90\n2. 李四 85\n3. 王五 80",
+            },
+            {
+                "name": "同分按姓名",
+                "call": "report([('a', 100), ('b', 100)])",
+                "expect": "共2人 平均100.0\n1. a 100\n2. b 100",
+            },
+            {"name": "空列表", "call": "report([])", "expect": "共0人 平均0.0", "hidden": True},
+            {"name": "单人", "call": "report([('x', 50)])", "expect": "共1人 平均50.0\n1. x 50", "hidden": True},
+        ],
+        "hints": [
+            "先把第一行拼好，再按 rank 的顺序追加每个人的行，最后用 `\\n` 连接。",
+            "`average([s for _, s in records])` 或者 `sum(s for _, s in records) / len(records)`。",
+            "空列表要单独处理：直接返回 `共0人 平均0.0`，否则会除以 0。",
+            "`lines = [f'共{len(records)}人 平均{avg:.1f}']`，再用 `enumerate(rank(records), 1)` 追加；注意 rank 只返回姓名，分数要用 `dict(records)[name]` 查。",
+        ],
+        "answer_code": (
+            "def average(scores):\n"
+            "    return sum(scores) / len(scores) if scores else 0.0\n"
+            "\n"
+            "\n"
+            "def rank(records):\n"
+            "    return [name for name, score in sorted(records, key=lambda r: (-r[1], r[0]))]\n"
+            "\n"
+            "\n"
+            "def report(records):\n"
+            "    if not records:\n"
+            "        return '共0人 平均0.0'\n"
+            "    avg = average([s for _, s in records])\n"
+            "    score_of = dict(records)\n"
+            "    lines = [f'共{len(records)}人 平均{avg:.1f}']\n"
+            "    for i, name in enumerate(rank(records), 1):\n"
+            "        lines.append(f'{i}. {name} {score_of[name]}')\n"
+            "    return '\\n'.join(lines)\n"
+        ),
+    },
+    # ------------------------------------------------------------ proj-stock
+    {
+        "id": "proj-stock-1",
+        "concept_key": "proj-stock",
+        "kind": "implement",
+        "title": "里程碑 1 · 入库",
+        "prompt": (
+            "项目「迷你库存账本」第一步：实现 `add_stock(stock, name, qty)`：返回一个**新**的库存字典"
+            "（`名称 -> 数量`），不修改传入的 `stock`；`name` 已存在则数量累加；"
+            "`qty <= 0` 时不增加，原样返回一份拷贝。"
+        ),
+        "starter_code": (
+            "def add_stock(stock, name, qty):\n"
+            '    """返回新的库存字典；不修改传入的 stock。"""\n'
+            "    pass\n"
+        ),
+        "tests": [
+            {"name": "放入新物品", "call": "add_stock({}, 'apple', 3)", "expect": {"apple": 3}},
+            {
+                "name": "已有物品累加且不改原值",
+                "call": "(lambda s: (add_stock(s, 'a', 2), s))({'a': 1})",
+                "expect": [{"a": 3}, {"a": 1}],
+            },
+            {"name": "数量为 0 不变", "call": "add_stock({'a': 1}, 'a', 0)", "expect": {"a": 1}},
+            {"name": "负数不变", "call": "add_stock({'a': 1}, 'a', -5)", "expect": {"a": 1}, "hidden": True},
+            {"name": "不同物品", "call": "add_stock({'a': 1}, 'b', 2)", "expect": {"a": 1, "b": 2}, "hidden": True},
+            {"name": "返回的是新对象", "call": "(lambda s: add_stock(s, 'a', 1) is s)({})", "expect": False, "hidden": True},
+        ],
+        "hints": [
+            "先复制一份 stock，别在原字典上改。",
+            "`out = dict(stock)` 得到新字典。",
+            "qty > 0 时才更新：`out[name] = out.get(name, 0) + qty`。",
+            "qty <= 0 时直接返回 `out` 的拷贝即可。",
+        ],
+        "answer_code": (
+            "def add_stock(stock, name, qty):\n"
+            "    out = dict(stock)\n"
+            "    if qty > 0:\n"
+            "        out[name] = out.get(name, 0) + qty\n"
+            "    return out\n"
+        ),
+    },
+    {
+        "id": "proj-stock-2",
+        "concept_key": "proj-stock",
+        "kind": "implement",
+        "title": "里程碑 2 · 库存总价",
+        "prompt": (
+            "第二步：实现 `total_value(stock, prices)`。`stock` 是 `{名称: 数量}`，`prices` 是 `{名称: 单价}`，"
+            "返回总价值（数量 × 单价 求和）；`prices` 里没有的名称按 0 算。不修改传入的字典。"
+        ),
+        "starter_code": (
+            "def add_stock(stock, name, qty):\n"
+            "    out = dict(stock)\n"
+            "    if qty > 0:\n"
+            "        out[name] = out.get(name, 0) + qty\n"
+            "    return out\n"
+            "\n"
+            "\n"
+            "def total_value(stock, prices):\n"
+            '    """返回库存总价值；缺少价格的按 0。"""\n'
+            "    pass\n"
+        ),
+        "tests": [
+            {"name": "两件物品", "call": "total_value({'a': 2, 'b': 3}, {'a': 10, 'b': 2})", "expect": 26},
+            {"name": "缺价格", "call": "total_value({'a': 1}, {})", "expect": 0},
+            {"name": "空库存", "call": "total_value({}, {})", "expect": 0, "hidden": True},
+            {"name": "小数单价", "call": "total_value({'a': 2}, {'a': 1.5})", "expect": 3.0, "hidden": True},
+        ],
+        "hints": [
+            "遍历 stock 里的每一项，(名称, 数量)。",
+            "价格用 `prices.get(name, 0)`，取不到就当 0。",
+            "把所有 `qty * prices.get(name, 0)` 加起来就行。",
+            "`return sum(qty * prices.get(name, 0) for name, qty in stock.items())`",
+        ],
+        "answer_code": (
+            "def add_stock(stock, name, qty):\n"
+            "    out = dict(stock)\n"
+            "    if qty > 0:\n"
+            "        out[name] = out.get(name, 0) + qty\n"
+            "    return out\n"
+            "\n"
+            "\n"
+            "def total_value(stock, prices):\n"
+            "    return sum(qty * prices.get(name, 0) for name, qty in stock.items())\n"
+        ),
+    },
+    {
+        "id": "proj-stock-3",
+        "concept_key": "proj-stock",
+        "kind": "implement",
+        "title": "里程碑 3 · 验收：低库存预警",
+        "prompt": (
+            "最后一步（验收）：实现 `low_stock_report(stock, threshold)`："
+            "返回库存数量 `<= threshold` 的所有条目，按名称字母序，每行 `名称: 数量`，行之间用 `\\n` 连接；"
+            "没有符合条件的条目返回空字符串 `\"\"`。"
+        ),
+        "starter_code": (
+            "def add_stock(stock, name, qty):\n"
+            "    out = dict(stock)\n"
+            "    if qty > 0:\n"
+            "        out[name] = out.get(name, 0) + qty\n"
+            "    return out\n"
+            "\n"
+            "\n"
+            "def total_value(stock, prices):\n"
+            "    return sum(qty * prices.get(name, 0) for name, qty in stock.items())\n"
+            "\n"
+            "\n"
+            "def low_stock_report(stock, threshold):\n"
+            '    """返回低库存预警文本。"""\n'
+            "    pass\n"
+        ),
+        "tests": [
+            {"name": "两个低库存", "call": "low_stock_report({'a': 2, 'b': 5, 'c': 1}, 2)", "expect": "a: 2\nc: 1"},
+            {"name": "没有低库存", "call": "low_stock_report({'a': 5}, 2)", "expect": ""},
+            {"name": "空库存", "call": "low_stock_report({}, 0)", "expect": "", "hidden": True},
+            {"name": "按名称排序含 0", "call": "low_stock_report({'z': 0, 'a': 1}, 1)", "expect": "a: 1\nz: 0", "hidden": True},
+        ],
+        "hints": [
+            "先筛出数量 <= threshold 的条目，再按名称排序。",
+            "`sorted((name, qty) for name, qty in stock.items() if qty <= threshold)` 会按元组第一个元素（名称）排序。",
+            "把每个 (name, qty) 格式化成 `f'{name}: {qty}'`。",
+            "`return '\\n'.join(f'{name}: {qty}' for name, qty in items)`；没有条目时 join 自然得到空串。",
+        ],
+        "answer_code": (
+            "def add_stock(stock, name, qty):\n"
+            "    out = dict(stock)\n"
+            "    if qty > 0:\n"
+            "        out[name] = out.get(name, 0) + qty\n"
+            "    return out\n"
+            "\n"
+            "\n"
+            "def total_value(stock, prices):\n"
+            "    return sum(qty * prices.get(name, 0) for name, qty in stock.items())\n"
+            "\n"
+            "\n"
+            "def low_stock_report(stock, threshold):\n"
+            "    items = sorted((name, qty) for name, qty in stock.items() if qty <= threshold)\n"
+            "    return '\\n'.join(f'{name}: {qty}' for name, qty in items)\n"
+        ),
+    },
 ]
 
 
@@ -620,7 +1015,7 @@ def validate_question(q: dict) -> tuple[bool, str]:
 
 
 #: 种子题库版本。改了 CONCEPTS / QUESTIONS 就把它 +1，下次启动会重新自检并覆盖内置题。
-SEED_VERSION = "1"
+SEED_VERSION = "2"
 
 
 def seed(store, force: bool = False) -> dict:
@@ -630,7 +1025,7 @@ def seed(store, force: bool = False) -> dict:
     版本一致时直接跳过，保证重启秒开。
     """
     for c in CONCEPTS:
-        store.upsert_concept(c["key"], c["name"], c["summary"], c["stage"])
+        store.upsert_concept(c["key"], c["name"], c["summary"], c["stage"], c.get("is_project", 0))
     if not force and store.get_setting("seed_version") == SEED_VERSION and store.question_count() > 0:
         return {"checked": 0, "failed": [], "skipped": True}
     checked, failed = 0, []

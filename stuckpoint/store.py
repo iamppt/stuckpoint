@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS concepts (
     key TEXT UNIQUE NOT NULL,
     name TEXT NOT NULL,
     summary TEXT NOT NULL DEFAULT '',
-    stage INTEGER NOT NULL DEFAULT 1
+    stage INTEGER NOT NULL DEFAULT 1,
+    is_project INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS questions (
     id TEXT PRIMARY KEY,
@@ -29,6 +30,7 @@ CREATE TABLE IF NOT EXISTS questions (
     hints TEXT NOT NULL,
     answer_code TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'seed',
+    lang TEXT NOT NULL DEFAULT 'python',
     created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS attempts (
@@ -88,7 +90,17 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            self._migrate()
             self._conn.commit()
+
+    def _migrate(self) -> None:
+        """给旧库补列（v0.1 → v0.2：questions.lang / concepts.is_project）。"""
+        qcols = {r["name"] for r in self._conn.execute("PRAGMA table_info(questions)")}
+        if "lang" not in qcols:
+            self._conn.execute("ALTER TABLE questions ADD COLUMN lang TEXT NOT NULL DEFAULT 'python'")
+        ccols = {r["name"] for r in self._conn.execute("PRAGMA table_info(concepts)")}
+        if "is_project" not in ccols:
+            self._conn.execute("ALTER TABLE concepts ADD COLUMN is_project INTEGER NOT NULL DEFAULT 0")
 
     # ---------- 基础 ----------
     def close(self) -> None:
@@ -110,11 +122,11 @@ class Store:
             return cur.lastrowid
 
     # ---------- 概念 ----------
-    def upsert_concept(self, key: str, name: str, summary: str, stage: int = 1) -> None:
+    def upsert_concept(self, key: str, name: str, summary: str, stage: int = 1, is_project: int = 0) -> None:
         self._x(
-            "INSERT INTO concepts(key, name, summary, stage) VALUES (?,?,?,?) "
-            "ON CONFLICT(key) DO UPDATE SET name=excluded.name, summary=excluded.summary, stage=excluded.stage",
-            (key, name, summary, stage),
+            "INSERT INTO concepts(key, name, summary, stage, is_project) VALUES (?,?,?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET name=excluded.name, summary=excluded.summary, stage=excluded.stage, is_project=excluded.is_project",
+            (key, name, summary, stage, int(bool(is_project))),
         )
 
     def get_concept(self, key: str) -> dict | None:
@@ -127,11 +139,11 @@ class Store:
     # ---------- 题目 ----------
     def upsert_question(self, q: dict[str, Any]) -> None:
         self._x(
-            "INSERT INTO questions(id, concept_key, kind, title, prompt, starter_code, tests, hints, answer_code, source, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?) "
+            "INSERT INTO questions(id, concept_key, kind, title, prompt, starter_code, tests, hints, answer_code, source, lang, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET concept_key=excluded.concept_key, kind=excluded.kind, title=excluded.title, "
             "prompt=excluded.prompt, starter_code=excluded.starter_code, tests=excluded.tests, hints=excluded.hints, "
-            "answer_code=excluded.answer_code, source=excluded.source",
+            "answer_code=excluded.answer_code, source=excluded.source, lang=excluded.lang",
             (
                 q["id"],
                 q["concept_key"],
@@ -143,6 +155,7 @@ class Store:
                 json.dumps(q["hints"], ensure_ascii=False),
                 q["answer_code"],
                 q.get("source", "seed"),
+                q.get("lang", "python"),
                 q.get("created_at") or scheduler.iso(scheduler.utcnow()),
             ),
         )
@@ -189,6 +202,7 @@ class Store:
             "title": q["title"],
             "prompt": q["prompt"],
             "starter_code": q["starter_code"],
+            "lang": q.get("lang", "python"),
             "hints_count": len(q["hints"]),
             "answer_hint_level": len(q["hints"]) + 1,
             "tests": public_tests,
@@ -345,9 +359,30 @@ class Store:
             "question_count": self.question_count(),
         }
 
-    def next_question(self, now: datetime | None = None) -> dict:
-        """选题：先清到期复习 → 再推未掌握概念的新题 → 最后刷已掌握概念的题。"""
+    def next_question(self, now: datetime | None = None, concept_key: str | None = None) -> dict:
+        """选题：先清到期复习 → 再推未掌握概念的新题 → 最后刷已掌握概念的题。
+
+        指定 concept_key 时只从该概念/项目里挑题（优先没做过的）。
+        """
         now = now or scheduler.utcnow()
+        if concept_key:
+            if not self.get_concept(concept_key):
+                raise LookupError(f"概念不存在：{concept_key}")
+            qs = self.list_questions(concept_key)
+            if not qs:
+                raise LookupError(f"「{concept_key}」下还没有题目")
+            passed = self.passed_question_ids(concept_key)
+            fresh = [q for q in qs if q["id"] not in passed]
+            if fresh:
+                return {"question": self.public_question(fresh[0]), "reason": "new", "card": None}
+            rows = self._q(
+                "SELECT q.id AS id, MAX(a.created_at) AS last_at FROM questions q "
+                "LEFT JOIN attempts a ON a.question_id = q.id WHERE q.concept_key = ? GROUP BY q.id "
+                "ORDER BY (last_at IS NULL) DESC, last_at ASC",
+                (concept_key,),
+            )
+            q = self.get_question(rows[0]["id"]) if rows else qs[0]
+            return {"question": self.public_question(q), "reason": "practice", "card": None}
         due = self.due_cards(now)
         if due:
             card = due[0]

@@ -39,7 +39,7 @@ def grade(question: dict, code: str, hint_level: int = 0) -> dict:
         out["message"] = EMPTY_MESSAGE
         return out
 
-    report = runner.run_code(code, question["tests"])
+    report = runner.run_code(code, question["tests"], lang=question.get("lang", "python"))
     cases = report["cases"]
     public = [c for c in cases if not c.get("hidden")]
     hidden = [c for c in cases if c.get("hidden")]

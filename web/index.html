@@ -14,7 +14,9 @@
     </div>
     <nav class="tabs" id="tabs">
       <button class="tab active" data-view="practice">练习</button>
+      <button class="tab" data-view="roadmap">路线</button>
       <button class="tab" data-view="cards">卡点档案</button>
+      <button class="tab" data-view="repro">粘贴报错</button>
       <button class="tab" data-view="settings">设置</button>
     </nav>
     <div class="top-stats" id="topStats"></div>
@@ -26,12 +28,15 @@
       <aside class="sidebar">
         <h2 class="side-title">概念地图</h2>
         <ul class="concept-list" id="conceptList"></ul>
+        <h2 class="side-title side-title-2">小项目 · 里程碑</h2>
+        <ul class="concept-list" id="projectList"></ul>
         <div class="side-note">
           <p>规则很简单：</p>
           <p>① 先猜后写，答错才讲解；</p>
           <p>② 只有真实运行通过才算过；</p>
           <p>③ 卡过的概念会按 1 / 3 / 7 / 21 天回来考你；</p>
           <p>④ 同概念 3 道不同变式题全过且卡点清零 = 掌握。</p>
+          <p>点左边的条目可以直接刷那个概念。</p>
         </div>
       </aside>
 
@@ -56,7 +61,7 @@
 
           <div class="editor-wrap">
             <div class="editor-head">
-              <span>你的代码（Python）</span>
+              <span id="editorLang">你的代码（Python）</span>
               <span class="editor-hint">Ctrl + Enter 运行</span>
             </div>
             <div class="editor-body">
@@ -78,6 +83,21 @@
       </div>
     </section>
 
+    <!-- ============ 路线 ============ -->
+    <section class="view" id="view-roadmap">
+      <div class="cards-wrap">
+        <div class="panel">
+          <h2>学习目标 <span class="muted">选一个目标，得到一条按顺序过关的路线</span></h2>
+          <p class="muted small">关卡的状态只看测试结果：同概念 3 道不同变式题全过且卡点清零才算「已掌握」，之后自动进入下一关。没有手动打勾。</p>
+          <div class="goal-chips" id="goalChips"></div>
+        </div>
+        <div class="panel">
+          <h2 id="roadmapTitle">路线</h2>
+          <div class="roadmap" id="roadmap"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ 卡点档案 ============ -->
     <section class="view" id="view-cards">
       <div class="cards-wrap">
@@ -85,6 +105,10 @@
           <h2>卡点热力图 <span class="muted">概念 × 错误类型</span></h2>
           <p class="muted small">红色 = 还没消除的卡点，绿色 = 已消退的卡点。每一格是一张卡：失败后 1 天回考，连续答对按 3 / 7 / 21 天延长，走完即消除。</p>
           <div class="heatmap" id="heatmap"></div>
+          <div class="actions">
+            <a class="btn" href="/api/export?format=md" download>导出 Markdown</a>
+            <a class="btn" href="/api/export?format=csv" download>导出 Anki CSV</a>
+          </div>
         </div>
         <div class="panel">
           <h2>到期复习队列</h2>
@@ -97,12 +121,39 @@
       </div>
     </section>
 
+    <!-- ============ 粘贴报错 ============ -->
+    <section class="view" id="view-repro">
+      <div class="cards-wrap">
+        <div class="panel">
+          <h2>我卡住了 <span class="muted">把报错或代码片段粘进来</span></h2>
+          <p class="muted small">模型会先判断它属于哪个概念、提炼最小可复现片段，然后出一道同概念的找 bug 题。</p>
+          <p class="muted small">新题会先跑参考答案做执行自检，通过全部用例才入库；这一步需要先在「设置」里配置 LLM。</p>
+          <label class="field">
+            <span>报错 / 代码片段</span>
+            <textarea id="reproText" rows="8" placeholder="Traceback (most recent call last):&#10;  File &quot;demo.py&quot;, line 3, in &lt;module&gt;&#10;    x.append(1)&#10;AttributeError: 'tuple' object has no attribute 'append'"></textarea>
+          </label>
+          <label class="field">
+            <span>生成题型</span>
+            <select id="reproKind">
+              <option value="debug">debug · 找 bug（默认）</option>
+              <option value="implement">implement · 实现函数</option>
+            </select>
+          </label>
+          <div class="actions">
+            <button class="btn primary" id="btnRepro">分析报错并出题</button>
+          </div>
+          <div class="settings-msg" id="reproMsg"></div>
+          <div class="repro-result" id="reproResult" hidden></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ============ 设置 ============ -->
     <section class="view" id="view-settings">
       <div class="cards-wrap settings-wrap">
         <div class="panel">
-          <h2>LLM 配置 <span class="muted">可选 · 用于生成变式题</span></h2>
-          <p class="muted small">不配置也能用：内置 5 个概念 × 3 道变式题开箱即用。配置后可以按概念生成新题，生成的题会先跑参考答案自检，通过才入库。</p>
+          <h2>LLM 配置 <span class="muted">可选 · 用于生成变式题和粘贴报错</span></h2>
+          <p class="muted small">不配置也能用：内置 8 个概念/项目 × 3 道题开箱即用。配置后可以按概念生成新题、用「粘贴报错」出题；生成的题会先跑参考答案自检，通过才入库。</p>
           <p class="muted small">API Key 只保存在本地 SQLite（data/stuckpoint.db），不会上传任何地方。</p>
           <label class="field">
             <span>接口地址（OpenAI 兼容）</span>
@@ -115,6 +166,10 @@
           <label class="field">
             <span>API Key <em id="keyState"></em></span>
             <input id="llmApiKey" type="password" placeholder="sk-..." autocomplete="off" />
+          </label>
+          <label class="check">
+            <input type="checkbox" id="strictMode" />
+            <span>只读模式：禁止直接查看答案（第 5 级「对照答案」不可用，必须自己跑通）</span>
           </label>
           <div class="actions">
             <button class="btn primary" id="btnSaveSettings">保存设置</button>
@@ -146,8 +201,9 @@
 
         <div class="panel">
           <h2>关于</h2>
-          <p class="muted small">StuckPoint 0.1.0 · 本地优先 · 数据都在你自己的机器上。</p>
-          <p class="muted small">执行学习者的 Python 代码使用的是子进程 + 超时 + 资源限制，<b>仅适用于本地学习场景，不是生产级安全沙箱</b>，请不要用它运行来路不明的代码。</p>
+          <p class="muted small">StuckPoint 0.2.0 · 本地优先 · 数据都在你自己的机器上。</p>
+          <p class="muted small">运行学习者的代码使用的是子进程 + 超时 + 资源限制，<b>仅适用于本地学习场景，不是生产级安全沙箱</b>，请不要用它运行来路不明的代码。</p>
+          <p class="muted small">JavaScript 题目需要本机装有 Node.js（只做 JavaScript 时才会用到）；没有 Node.js 时其他功能不受影响。</p>
         </div>
       </div>
     </section>

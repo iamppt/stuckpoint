@@ -8,7 +8,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import generator, grader, llm, scheduler, seed
+from . import generator, grader, llm, roadmap, scheduler, seed
+from .export import cards_csv, cards_markdown
 from .store import ERROR_LABELS, Store
 
 APP_NAME = "StuckPoint"
@@ -56,14 +57,14 @@ def handle_attempt(store: Store, body: dict) -> dict:
 
 def make_handler(store: Store, web_dir: Path):
     class Handler(BaseHTTPRequestHandler):
-        server_version = f"{APP_NAME}/0.1"
+        server_version = f"{APP_NAME}/0.2"
 
         # ---------- 工具 ----------
         def log_message(self, fmt, *args):  # 安静一点
             if os.environ.get("STUCKPOINT_VERBOSE"):
                 super().log_message(fmt, *args)
 
-        def _send(self, status: int, payload, content_type="application/json; charset=utf-8"):
+        def _send(self, status: int, payload, content_type="application/json; charset=utf-8", headers=None):
             if isinstance(payload, (dict, list)):
                 data = _json_bytes(payload)
             elif isinstance(payload, str):
@@ -74,6 +75,8 @@ def make_handler(store: Store, web_dir: Path):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
 
@@ -117,7 +120,27 @@ def make_handler(store: Store, web_dir: Path):
                 if path == "/api/overview":
                     return self._send(200, store.overview())
                 if path == "/api/next":
-                    return self._send(200, store.next_question())
+                    concept = (qs.get("concept") or [None])[0]
+                    return self._send(200, store.next_question(concept_key=concept))
+                if path == "/api/roadmap":
+                    goal = (qs.get("goal") or [None])[0]
+                    return self._send(200, roadmap.build_roadmap(store, goal))
+                if path == "/api/export":
+                    fmt = (qs.get("format") or ["md"])[0].lower()
+                    stamp = scheduler.utcnow().strftime("%Y%m%d-%H%M")
+                    if fmt == "csv":
+                        return self._send(
+                            200,
+                            cards_csv(store),
+                            "text/csv; charset=utf-8",
+                            {"Content-Disposition": f'attachment; filename="stuckpoint-cards-{stamp}.csv"'},
+                        )
+                    return self._send(
+                        200,
+                        cards_markdown(store),
+                        "text/markdown; charset=utf-8",
+                        {"Content-Disposition": f'attachment; filename="stuckpoint-cards-{stamp}.md"'},
+                    )
                 if path == "/api/question":
                     qid = (qs.get("id") or [""])[0]
                     q = store.get_question(qid)
@@ -135,6 +158,16 @@ def make_handler(store: Store, web_dir: Path):
                         return self._send(404, {"error": "题目不存在"})
                     total = len(q["hints"]) + 1
                     level = max(1, min(level, total))
+                    if level == total and store.get_setting("strict_mode") == "1":
+                        return self._send(
+                            403,
+                            {
+                                "error": "只读模式已开启：答案不可直接查看，把用例跑通才算过。",
+                                "strict_mode": True,
+                                "level": total - 1,
+                                "total_levels": total,
+                            },
+                        )
                     is_answer = level == total
                     text = q["answer_code"] if is_answer else q["hints"][level - 1]
                     return self._send(
@@ -167,6 +200,7 @@ def make_handler(store: Store, web_dir: Path):
                             "llm_base_url": cfg["base_url"],
                             "llm_model": cfg["model"],
                             "has_saved_key": bool(store.get_setting("llm_api_key")),
+                            "strict_mode": store.get_setting("strict_mode") == "1",
                         },
                     )
                 if path.startswith("/api/"):
@@ -191,6 +225,10 @@ def make_handler(store: Store, web_dir: Path):
                     ):
                         if key in body and body[key] is not None:
                             store.set_setting(setting, str(body[key]).strip())
+                    if "strict_mode" in body:
+                        raw = body["strict_mode"]
+                        on = raw in (True, 1, "1", "true", "on", "True")
+                        store.set_setting("strict_mode", "1" if on else "0")
                     cfg = llm.get_config(store)
                     return self._send(
                         200,
@@ -199,6 +237,24 @@ def make_handler(store: Store, web_dir: Path):
                             "llm_configured": llm.is_configured(cfg),
                             "llm_base_url": cfg["base_url"],
                             "llm_model": cfg["model"],
+                            "strict_mode": store.get_setting("strict_mode") == "1",
+                        },
+                    )
+                if path == "/api/repro":
+                    text = str(body.get("text", ""))
+                    kind = body.get("kind") if body.get("kind") in generator.VALID_KINDS else "debug"
+                    try:
+                        res = generator.analyze_and_generate(store, text, kind)
+                    except llm.LLMError as exc:
+                        return self._send(400, {"error": str(exc)})
+                    return self._send(
+                        200,
+                        {
+                            "concept_key": res["concept_key"],
+                            "concept_name": res["concept_name"],
+                            "min_repro": res["min_repro"],
+                            "explanation": res["explanation"],
+                            "question": store.public_question(res["question"]),
                         },
                     )
                 if path == "/api/generate":
@@ -210,7 +266,7 @@ def make_handler(store: Store, web_dir: Path):
                         return self._send(400, {"error": str(exc)})
                     return self._send(200, {"question": store.public_question(q), "source": "llm"})
                 return self._send(404, {"error": "unknown api"})
-            except KeyError as exc:
+            except LookupError as exc:
                 return self._send(404, {"error": str(exc)})
             except ValueError as exc:
                 return self._send(400, {"error": str(exc)})

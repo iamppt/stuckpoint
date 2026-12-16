@@ -14,7 +14,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from stuckpoint import generator, grader, llm, runner, scheduler, seed  # noqa: E402
+import shutil  # noqa: E402
+import urllib.error  # noqa: E402
+import sqlite3  # noqa: E402
+
+from stuckpoint import export, generator, grader, llm, roadmap, runner, scheduler, seed  # noqa: E402
 from stuckpoint.api import handle_attempt, make_handler  # noqa: E402
 from stuckpoint.store import Store  # noqa: E402
 
@@ -135,12 +139,16 @@ class StoreTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_seed_counts(self):
-        self.assertEqual(len(self.store.list_concepts()), 5)
-        self.assertEqual(self.store.question_count(), 15)
+        self.assertEqual(len(self.store.list_concepts()), 8)
+        self.assertEqual(self.store.question_count(), 24)
+        projects = [c for c in self.store.list_concepts() if c.get("is_project")]
+        self.assertEqual({c["key"] for c in projects}, {"proj-score", "proj-stock"})
+        js = self.store.get_question("js-2")
+        self.assertEqual(js["lang"], "javascript")
 
     def test_overview(self):
         ov = self.store.overview()
-        self.assertEqual(ov["concept_count"], 5)
+        self.assertEqual(ov["concept_count"], 8)
         self.assertEqual(ov["mastered_count"], 0)
 
     def test_next_question_first_is_new(self):
@@ -306,6 +314,184 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(data["llm_model"], "m1")
         self.assertNotIn("llm_api_key", data)
+
+
+class JsRunnerTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "未安装 Node.js")
+    def test_js_runner(self):
+        rep = runner.run_code(
+            "function sum(a) { return a.reduce((x, y) => x + y, 0); }\nconsole.log('hi');",
+            [{"name": "t1", "call": "sum([1, 2, 3])", "expect": 6}],
+            lang="javascript",
+        )
+        self.assertEqual(rep["status"], "passed")
+        self.assertIn("hi", rep["stdout"])
+
+    @unittest.skipUnless(shutil.which("node"), "未安装 Node.js")
+    def test_js_wrong_and_syntax(self):
+        rep = runner.run_code("function f(){ return 0; }", [{"name": "t1", "call": "f()", "expect": 1}], lang="javascript")
+        self.assertEqual(rep["status"], "failed")
+        self.assertEqual(rep["error_kind"], "wrong_value")
+        syn = runner.run_code("function f( { }", [{"name": "t1", "call": "f()", "expect": 1}], lang="javascript")
+        self.assertEqual(syn["error_kind"], "syntax")
+        rt = runner.run_code("function f(){ return x.y; }", [{"name": "t1", "call": "f()", "expect": 1}], lang="javascript")
+        self.assertEqual(rt["error_kind"], "runtime")
+
+    @unittest.skipUnless(shutil.which("node"), "未安装 Node.js")
+    def test_js_questions_validate(self):
+        for q in seed.QUESTIONS:
+            if q.get("lang") == "javascript":
+                ok, msg = seed.validate_question(q)
+                self.assertTrue(ok, q["id"] + ": " + msg)
+
+
+class RoadmapAndExportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "t.db")
+        seed.seed(self.store)
+
+    def tearDown(self):
+        self.store.close()
+        self.tmp.cleanup()
+
+    def test_roadmap_basics(self):
+        rm = roadmap.build_roadmap(self.store, "basics")
+        self.assertEqual(len(rm["steps"]), 5)
+        self.assertEqual(rm["steps"][0]["status"], "current")
+        self.assertEqual(rm["steps"][1]["status"], "todo")
+        self.assertEqual(rm["next"], "refs")
+        self.assertEqual(len(rm["goals"]), 5)
+
+    def test_roadmap_advances_only_by_tests(self):
+        for qid in ("refs-1", "refs-2", "refs-3"):
+            q = self.store.get_question(qid)
+            handle_attempt(self.store, {"question_id": qid, "code": q["answer_code"]})
+        rm = roadmap.build_roadmap(self.store, "basics")
+        self.assertEqual(rm["steps"][0]["status"], "done")
+        self.assertEqual(rm["steps"][1]["status"], "current")
+        self.assertEqual(rm["next"], "slicing")
+
+    def test_roadmap_project_goal(self):
+        rm = roadmap.build_roadmap(self.store, "project")
+        self.assertEqual([s["key"] for s in rm["steps"]], ["proj-score", "proj-stock"])
+
+    def test_roadmap_unknown_goal(self):
+        with self.assertRaises(LookupError):
+            roadmap.build_roadmap(self.store, "nope")
+
+    def test_export_markdown_and_csv(self):
+        self.store.note_failure("refs", "wrong_value", "refs-2", "返回 1 期望 2")
+        md = export.cards_markdown(self.store)
+        self.assertIn("# StuckPoint 卡点档案", md)
+        self.assertIn("变量与对象引用", md)
+        self.assertIn("返回 1 期望 2", md)
+        csv_text = export.cards_csv(self.store)
+        self.assertIn("变量与对象引用", csv_text)
+        import csv as _csv
+        rows = list(_csv.reader(csv_text.splitlines(True)))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(len(rows[0]), 2)
+
+    def test_select_question_by_concept(self):
+        nxt = self.store.next_question(concept_key="js-array")
+        self.assertEqual(nxt["question"]["concept_key"], "js-array")
+        self.assertEqual(nxt["question"]["lang"], "javascript")
+        with self.assertRaises(LookupError):
+            self.store.next_question(concept_key="nope")
+
+
+class MigrationTests(unittest.TestCase):
+    def test_old_db_gets_new_columns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "old.db"
+            conn = sqlite3.connect(str(path))
+            conn.executescript(
+                """
+                CREATE TABLE concepts (id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', stage INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE questions (id TEXT PRIMARY KEY, concept_key TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL, starter_code TEXT NOT NULL, tests TEXT NOT NULL, hints TEXT NOT NULL, answer_code TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'seed', created_at TEXT NOT NULL);
+                """
+            )
+            conn.commit()
+            conn.close()
+            st = Store(path)
+            qcols = {r["name"] for r in st._q("PRAGMA table_info(questions)")}
+            ccols = {r["name"] for r in st._q("PRAGMA table_info(concepts)")}
+            st.close()
+            self.assertIn("lang", qcols)
+            self.assertIn("is_project", ccols)
+
+
+class ApiV02Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.store = Store(Path(cls.tmp.name) / "api2.db")
+        seed.seed(cls.store)
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(cls.store, ROOT / "web"))
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.store.close()
+        cls.tmp.cleanup()
+
+    def _get(self, path):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as r:
+            return r.status, r.read().decode("utf-8")
+
+    def _post(self, path, body):
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read().decode("utf-8"))
+
+    def test_roadmap_endpoint(self):
+        status, body = self._get("/api/roadmap?goal=project")
+        data = json.loads(body)
+        self.assertEqual(status, 200)
+        self.assertEqual([s["key"] for s in data["steps"]], ["proj-score", "proj-stock"])
+
+    def test_next_by_concept(self):
+        status, body = self._get("/api/next?concept=js-array")
+        data = json.loads(body)
+        self.assertEqual(data["question"]["concept_key"], "js-array")
+
+    def test_export_endpoint(self):
+        status, md = self._get("/api/export?format=md")
+        self.assertEqual(status, 200)
+        self.assertIn("StuckPoint 卡点档案", md)
+        status, csv_text = self._get("/api/export?format=csv")
+        self.assertEqual(status, 200)
+
+    def test_strict_mode_blocks_answer_hint(self):
+        _, body = self._post("/api/settings", {"strict_mode": True})
+        self.assertTrue(body["strict_mode"])
+        q = self.store.get_question("refs-1")
+        total = len(q["hints"]) + 1
+        # 第 4 级仍然可以看
+        status, body = self._get(f"/api/hint?question_id=refs-1&level={total - 1}")
+        self.assertEqual(status, 200)
+        self.assertFalse(json.loads(body)["is_answer"])
+        # 第 5 级被拒（403）
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._get(f"/api/hint?question_id=refs-1&level={total}")
+        self.assertEqual(ctx.exception.code, 403)
+        self._post("/api/settings", {"strict_mode": False})
+
+    def test_repro_requires_llm(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._post("/api/repro", {"text": "AttributeError: 'tuple' object has no attribute 'append'"})
+        self.assertEqual(ctx.exception.code, 400)
+        payload = json.loads(ctx.exception.read().decode("utf-8"))
+        self.assertIn("LLM", payload["error"])
 
 
 if __name__ == "__main__":

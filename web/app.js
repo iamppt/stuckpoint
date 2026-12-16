@@ -103,11 +103,8 @@
       `<span>尝试 <b>${o.attempts}</b></span>`;
   }
 
-  function renderSidebar() {
-    const o = state.overview;
-    if (!o) return;
-    const curKey = state.current && state.current.concept_key;
-    $("#conceptList").innerHTML = o.concepts
+  function renderConceptItems(list, curKey) {
+    return list
       .map((c) => {
         const pct = Math.min(100, Math.round((c.passed_questions / 3) * 100));
         const badge = c.mastered
@@ -116,7 +113,7 @@
         const dueBadge = c.due_cards ? `<span class="badge amber">到期 ${c.due_cards}</span>` : "";
         const openBadge = c.open_cards ? `<span class="badge red">卡点 ${c.open_cards}</span>` : "";
         return (
-          `<li class="concept-item ${c.key === curKey ? "current" : ""}">` +
+          `<li class="concept-item ${c.key === curKey ? "current" : ""}" data-key="${esc(c.key)}">` +
           `<div class="concept-top"><span class="concept-name">${esc(c.name)}</span>${badge}</div>` +
           `<div class="concept-summary">${esc(c.summary)}</div>` +
           `<div class="concept-meta">${dueBadge}${openBadge}</div>` +
@@ -125,6 +122,18 @@
         );
       })
       .join("");
+  }
+
+  function renderSidebar() {
+    const o = state.overview;
+    if (!o) return;
+    const curKey = state.current && state.current.concept_key;
+    const base = o.concepts.filter((c) => !c.is_project);
+    const projects = o.concepts.filter((c) => c.is_project);
+    $("#conceptList").innerHTML = renderConceptItems(base, curKey);
+    $("#projectList").innerHTML = projects.length
+      ? renderConceptItems(projects, curKey)
+      : '<li class="list-empty">暂无项目</li>';
   }
 
   // ---------------- 题目 ----------------
@@ -150,6 +159,7 @@
     $("#qReason").textContent = REASON_LABEL[reason] || "";
     $("#qTitle").textContent = q.title;
     $("#qPrompt").innerHTML = renderMd(q.prompt);
+    $("#editorLang").textContent = "你的代码（" + (q.lang === "javascript" ? "JavaScript" : "Python") + "）";
 
     // 公开用例
     const publicTests = q.tests.filter((t) => !t.hidden);
@@ -325,6 +335,97 @@
       .join("");
   }
 
+  // ---------------- 按概念选题 / 路线图 ----------------
+  async function loadConcept(key) {
+    try {
+      const data = await api("/api/next?concept=" + encodeURIComponent(key));
+      setQuestion(data.question, data.reason);
+      switchView("practice");
+      await loadOverview();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  async function loadRoadmap(goalKey) {
+    const url = "/api/roadmap" + (goalKey ? "?goal=" + encodeURIComponent(goalKey) : "");
+    const data = await api(url);
+    state.roadmap = data;
+    $("#goalChips").innerHTML = data.goals
+      .map(
+        (g) =>
+          `<button class="chip ${g.key === data.goal.key ? "active" : ""}" data-goal="${esc(g.key)}">` +
+          esc(g.name) +
+          "</button>"
+      )
+      .join("");
+    $("#roadmapTitle").innerHTML = esc(data.goal.name) + ' <span class="muted">' + esc(data.goal.desc) + "</span>";
+    const STATUS = { done: "已掌握", current: "当前关卡", todo: "待解锁" };
+    $("#roadmap").innerHTML = data.steps
+      .map((s) => {
+        const cls = s.status === "done" ? "green" : s.status === "current" ? "blue" : "";
+        const meta =
+          "已通过 " +
+          s.passed_questions +
+          "/" +
+          s.total_questions +
+          " 道" +
+          (s.open_cards ? " · 未消除卡点 " + s.open_cards : "") +
+          (s.mastered ? " · 测试把关通过" : "");
+        return (
+          `<div class="step ${s.status}">` +
+          `<div class="step-index">${s.status === "done" ? "✓" : s.index}</div>` +
+          `<div class="step-body">` +
+          `<div class="step-name">${esc(s.name)} <span class="badge ${cls}">${STATUS[s.status]}</span></div>` +
+          `<div class="step-summary">${esc(s.summary)}</div>` +
+          `<div class="step-meta">${esc(meta)}</div>` +
+          `</div>` +
+          `<button class="btn ${s.status === "current" ? "primary" : ""}" data-concept="${esc(s.key)}">` +
+          `${s.status === "done" ? "再练" : "去练习"}</button>` +
+          `</div>`
+        );
+      })
+      .join("");
+  }
+
+  // ---------------- 粘贴报错 ----------------
+  async function submitRepro() {
+    const text = $("#reproText").value;
+    const msg = $("#reproMsg");
+    const btn = $("#btnRepro");
+    const box = $("#reproResult");
+    msg.className = "settings-msg";
+    if (!text.trim()) {
+      msg.textContent = "先把报错粘进来。";
+      return;
+    }
+    btn.disabled = true;
+    box.hidden = true;
+    msg.textContent = "分析中：归类概念 + 提炼最小复现 + 生成题目 + 执行自检，可能需要 10–60 秒…";
+    try {
+      const res = await api("/api/repro", {
+        method: "POST",
+        body: JSON.stringify({ text: text, kind: $("#reproKind").value }),
+      });
+      state.reproQuestion = res.question;
+      msg.className = "settings-msg ok";
+      msg.textContent = "已生成并通过执行自检，归到概念「" + res.concept_name + "」下。";
+      box.hidden = false;
+      box.innerHTML =
+        '<div class="repro-label">归类概念</div><div>' + esc(res.concept_name) + "</div>" +
+        '<div class="repro-label">根因一句话</div><div>' + esc(res.explanation || "（无）") + "</div>" +
+        '<div class="repro-label">最小可复现</div><pre>' + esc(res.min_repro || "（无）") + "</pre>" +
+        '<div class="repro-label">新题目</div><div>' + esc(res.question.title) + "</div>" +
+        '<div class="actions"><button class="btn primary" data-repro-go="1">去做这道题 →</button></div>';
+      await loadOverview();
+    } catch (err) {
+      msg.className = "settings-msg error";
+      msg.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   // ---------------- 卡点档案 ----------------
   async function loadCards() {
     const data = await api("/api/cards");
@@ -400,6 +501,7 @@
     $("#llmModel").value = s.llm_model || "";
     $("#llmApiKey").value = "";
     $("#keyState").textContent = s.llm_configured ? (s.has_saved_key ? "（已保存）" : "（来自环境变量）") : "（未配置）";
+    $("#strictMode").checked = !!s.strict_mode;
     if (state.overview) {
       $("#genConcept").innerHTML = state.overview.concepts
         .map((c) => '<option value="' + esc(c.key) + '">' + esc(c.name) + "</option>")
@@ -416,6 +518,7 @@
     const body = {
       llm_base_url: $("#llmBaseUrl").value.trim(),
       llm_model: $("#llmModel").value.trim(),
+      strict_mode: $("#strictMode").checked,
     };
     const key = $("#llmApiKey").value.trim();
     if (key) body.llm_api_key = key;
@@ -477,6 +580,7 @@
     document.querySelectorAll(".view").forEach((v) => {
       v.classList.toggle("active", v.id === "view-" + name);
     });
+    if (name === "roadmap") loadRoadmap(state.roadmap ? state.roadmap.goal.key : null).catch((e) => console.error(e));
     if (name === "cards") loadCards().catch((e) => console.error(e));
     if (name === "settings") loadSettings().catch((e) => console.error(e));
   }
@@ -525,6 +629,31 @@
     $("#btnSaveSettings").addEventListener("click", saveSettings);
     $("#btnClearKey").addEventListener("click", clearKey);
     $("#btnGenerate").addEventListener("click", generateQuestion);
+
+    function bindConceptList(el) {
+      el.addEventListener("click", (e) => {
+        const li = e.target.closest(".concept-item");
+        if (li && li.dataset.key) loadConcept(li.dataset.key);
+      });
+    }
+    bindConceptList($("#conceptList"));
+    bindConceptList($("#projectList"));
+
+    $("#goalChips").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-goal]");
+      if (b) loadRoadmap(b.dataset.goal).catch((err) => alert(err.message));
+    });
+    $("#roadmap").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-concept]");
+      if (b) loadConcept(b.dataset.concept);
+    });
+    $("#btnRepro").addEventListener("click", submitRepro);
+    $("#reproResult").addEventListener("click", (e) => {
+      if (e.target.closest("[data-repro-go]") && state.reproQuestion) {
+        setQuestion(state.reproQuestion, "new");
+        switchView("practice");
+      }
+    });
   }
 
   // ---------------- 启动 ----------------

@@ -104,6 +104,7 @@ def _normalize_question(data: dict, concept_key: str, kind: str) -> dict:
         "hints": [str(h) for h in hints[:4]],
         "answer_code": str(data["answer_code"]),
         "source": "llm",
+        "lang": "python",
     }
 
 
@@ -130,3 +131,45 @@ def generate_variant(store, concept_key: str, kind: str = "implement", max_attem
         except llm.LLMError as exc:
             last_error = str(exc)
     raise llm.LLMError(f"连续 {max_attempts} 次生成的题都没通过执行自检：{last_error[:300]}")
+
+
+ANALYZE_SYSTEM = "你是严谨的 Python 排错老师。你只输出 JSON 对象，不要输出任何额外文字。"
+
+
+def analyze_error(store, text: str) -> dict:
+    """把一段报错/代码归类到已有概念，并提炼最小复现片段。需要 LLM。"""
+    if not text or not text.strip():
+        raise llm.LLMError("先把报错或代码粘进来。")
+    cfg = llm.get_config(store)
+    if not llm.is_configured(cfg):
+        raise llm.LLMError("需要先在「设置」里配置 LLM，才能使用粘贴报错出题。")
+    concepts = [c for c in store.list_concepts() if not c.get("is_project")]
+    listing = "\n".join(f"- {c['key']}: {c['name']}（{c['summary']}）" for c in concepts)
+    user = (
+        "把下面的 Python 报错或代码片段归到最相关的一个概念，并提炼一个最小可复现片段。\n"
+        f"概念列表：\n{listing}\n\n"
+        '只输出 JSON：{"concept_key": "...", "min_repro": "最小可复现代码", "explanation": "一句话说清根因"}\n\n'
+        "内容：\n" + text[:4000]
+    )
+    messages = [
+        {"role": "system", "content": ANALYZE_SYSTEM},
+        {"role": "user", "content": user},
+    ]
+    data = parse_json_object(llm.chat(messages, cfg))
+    valid_keys = {c["key"] for c in concepts}
+    key = str(data.get("concept_key", "")).strip()
+    if key not in valid_keys:
+        raise llm.LLMError("描述里的问题和内置概念都对不上，换个说法或直接贴报错全文再试。")
+    return {
+        "concept_key": key,
+        "concept_name": next(c["name"] for c in concepts if c["key"] == key),
+        "min_repro": str(data.get("min_repro", ""))[:3000],
+        "explanation": str(data.get("explanation", ""))[:800],
+    }
+
+
+def analyze_and_generate(store, text: str, kind: str = "debug") -> dict:
+    """粘贴报错 → 归类概念 → 提炼最小复现 → 生成一道同概念变式题（带执行自检）。"""
+    info = analyze_error(store, text)
+    q = generate_variant(store, info["concept_key"], kind)
+    return {**info, "question": q}

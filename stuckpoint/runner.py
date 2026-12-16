@@ -1,15 +1,15 @@
 """在隔离子进程中执行学习者代码，返回结构化判题报告。
 
-设计要点：
-- 只用标准库，一个临时目录、一个子进程，跑完即毁；
-- 用户代码在子进程中 exec，测试用例用 eval 逐条执行；
-- 超时由父进程控制（默认 5 秒），内存/CPU 由子进程内 resource 限制；
-- 这不是生产级安全沙箱：公开文档里要明确说明仅限本地学习使用。
+支持 Python（默认）与 JavaScript（需要本机安装 Node.js）。
+只用标准库，一个临时目录、一个子进程，跑完即毁；
+超时由父进程控制（默认 5 秒），内存/CPU 由子进程内限制；
+这不是生产级安全沙箱：仅在本地学习场景使用。
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,8 +17,9 @@ import time
 
 DEFAULT_TIMEOUT = 5.0
 MAX_OUTPUT = 4000
+SUPPORTED_LANGS = ("python", "javascript")
 
-_RUNNER_SRC = r'''
+_PY_RUNNER_SRC = r'''
 import contextlib, io, json, sys
 
 try:
@@ -103,6 +104,85 @@ report["stdout"] = buf.getvalue()[-4000:]
 sys.stdout.write(json.dumps(report, ensure_ascii=False))
 '''
 
+_JS_RUNNER_SRC = r'''
+const fs = require('fs');
+const vm = require('vm');
+
+const payload = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const report = { error_kind: null, error_message: null, error_line: null, cases: [], stdout: '' };
+
+let out = '';
+const fmt = (args) =>
+  args
+    .map((a) => {
+      if (typeof a === 'string') return a;
+      try { return JSON.stringify(a); } catch (e) { return String(a); }
+    })
+    .join(' ');
+
+const sandbox = {
+  console: {
+    log: (...args) => { out += fmt(args) + '\n'; },
+  },
+};
+
+function deepEq(a, b) {
+  if (a === b) return true;
+  if (typeof a !== typeof b) return false;
+  if (a === null || b === null) return false;
+  if (typeof a !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEq(a[i], b[i])) return false;
+    return true;
+  }
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  if (ka.length !== kb.length) return false;
+  for (let i = 0; i < ka.length; i++) {
+    if (ka[i] !== kb[i] || !deepEq(a[ka[i]], b[kb[i]])) return false;
+  }
+  return true;
+}
+
+const ctx = vm.createContext(sandbox);
+const run = (src, filename) => vm.runInContext(src, ctx, { filename });
+
+try {
+  run(payload.code, '<learner>');
+} catch (e) {
+  report.error_kind = e && e.name === 'SyntaxError' ? 'syntax' : 'runtime';
+  report.error_message = (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : String(e));
+} 
+if (report.error_kind === null) {
+  let allPassed = true;
+  for (const t of payload.tests) {
+    const c = { name: t.name, passed: false, got: null, expected: t.expect, hidden: !!t.hidden, error: null };
+    try {
+      const val = run(t.call, '<test>');
+      c.got = val === undefined ? null : JSON.parse(JSON.stringify(val));
+      c.passed = deepEq(c.got, t.expect);
+    } catch (e) {
+      c.error = (e && e.name ? e.name : 'Error') + ': ' + (e && e.message ? e.message : String(e));
+    }
+    if (!c.passed) allPassed = false;
+    report.cases.push(c);
+  }
+  if (!allPassed && report.error_kind === null) {
+    const errs = report.cases.filter((c) => c.error);
+    if (errs.length) {
+      report.error_kind = 'runtime';
+      report.error_message = errs[0].error;
+    } else {
+      report.error_kind = 'wrong_value';
+    }
+  }
+}
+report.stdout = out.slice(-4000);
+process.stdout.write(JSON.stringify(report));
+'''
+
 
 def _timeout_report(ms: int) -> dict:
     return {
@@ -116,18 +196,52 @@ def _timeout_report(ms: int) -> dict:
     }
 
 
-def run_code(code: str, tests: list[dict], timeout: float = DEFAULT_TIMEOUT) -> dict:
+def _runner_command(lang: str, tmp: str) -> tuple[list[str], str] | None:
+    """返回 (命令行, 脚本文件名)。没有对应运行时返回 None。"""
+    if lang == "python":
+        return [sys.executable, "-I", os.path.join(tmp, "_runner.py"), os.path.join(tmp, "payload.json")], "_runner.py"
+    if lang == "javascript":
+        node = shutil.which("node")
+        if not node:
+            return None
+        return [node, os.path.join(tmp, "_runner.js"), os.path.join(tmp, "payload.json")], "_runner.js"
+    return None
+
+
+def run_code(code: str, tests: list[dict], timeout: float = DEFAULT_TIMEOUT, lang: str = "python") -> dict:
     """执行学习者代码并跑测试用例，返回统一格式的判题报告。"""
     started = time.monotonic()
+    if lang not in SUPPORTED_LANGS:
+        return {
+            "status": "failed",
+            "error_kind": "runtime",
+            "message": f"不支持的语言：{lang}",
+            "error_line": None,
+            "cases": [],
+            "stdout": "",
+            "duration_ms": 0,
+        }
     with tempfile.TemporaryDirectory(prefix="stuckpoint-") as tmp:
-        runner_path = os.path.join(tmp, "_runner.py")
         payload_path = os.path.join(tmp, "payload.json")
-        with open(runner_path, "w", encoding="utf-8") as fh:
-            fh.write(_RUNNER_SRC)
         with open(payload_path, "w", encoding="utf-8") as fh:
             json.dump({"code": code, "tests": tests}, fh, ensure_ascii=False)
 
-        cmd = [sys.executable, "-I", runner_path, payload_path]
+        cmd_info = _runner_command(lang, tmp)
+        if cmd_info is None:
+            return {
+                "status": "failed",
+                "error_kind": "runtime",
+                "message": "未找到 Node.js，无法运行 JavaScript 题目（安装 Node.js 后重试）。",
+                "error_line": None,
+                "cases": [],
+                "stdout": "",
+                "duration_ms": int((time.monotonic() - started) * 1000),
+            }
+        cmd, script_name = cmd_info
+        src = _PY_RUNNER_SRC if lang == "python" else _JS_RUNNER_SRC
+        with open(os.path.join(tmp, script_name), "w", encoding="utf-8") as fh:
+            fh.write(src)
+
         try:
             proc = subprocess.run(
                 cmd,
